@@ -1,0 +1,115 @@
+1. Phân tích các lỗ hổng của mã nguồn ban đầu
+
+Đoạn code trên tuy có thể chạy được nhưng vẫn còn khá nhiều vấn đề nếu sử dụng trong một hệ thống thực tế.
+
+Thiếu Transaction: Nếu lưu tài khoản gửi thành công nhưng lưu tài khoản nhận bị lỗi thì dữ liệu sẽ không đồng nhất. Tiền đã bị trừ nhưng chưa được cộng vào tài khoản còn lại.
+Không kiểm tra dữ liệu đầu vào: Chưa kiểm tra tài khoản có tồn tại hay không. Nếu findById() trả về null thì khi gọi setBalance() sẽ gây ra NullPointerException.
+Không kiểm tra số tiền chuyển: Người dùng có thể nhập số tiền bằng 0 hoặc số âm, dẫn đến kết quả không đúng.
+Không kiểm tra số dư: Nếu tài khoản gửi không đủ tiền thì chương trình vẫn thực hiện chuyển tiền, khiến số dư có thể bị âm.
+Không xử lý Exception: Khi xảy ra lỗi, chương trình sẽ dừng đột ngột và không trả về thông báo rõ ràng cho người dùng.
+Không có Logging: Hệ thống không ghi lại lịch sử chuyển tiền nên sẽ khó kiểm tra hoặc xử lý khi có sự cố xảy ra.
+2. Ba vòng Prompt cải tiến
+Vòng 1 - Robustness
+
+Hãy cải tiến đoạn code Java trên để tăng độ an toàn. Bổ sung kiểm tra tài khoản gửi và tài khoản nhận có tồn tại hay không, kiểm tra số tiền chuyển phải lớn hơn 0, kiểm tra số dư tài khoản gửi trước khi chuyển tiền. Nếu có lỗi, hãy tạo và ném các Custom Exception phù hợp như AccountNotFoundException, InvalidAmountException và InsufficientBalanceException.
+
+Vòng 2 - Maintainability / Clean Code
+
+Tiếp tục cải tiến đoạn code ở vòng trước. Sử dụng @Transactional của Spring Boot để đảm bảo toàn bộ quá trình chuyển tiền diễn ra theo tính nguyên tử (Atomicity). Đồng thời sử dụng Lombok và @Slf4j để ghi log khi bắt đầu chuyển tiền, khi chuyển thành công và khi xảy ra lỗi. Viết code theo phong cách Clean Code, dễ đọc và dễ bảo trì.
+
+Vòng 3 - Context-specific Tuning
+
+Tiếp tục cải tiến đoạn code. Thay vì trả về void, hãy trả về một đối tượng TransactionResult chứa trạng thái, thông báo và số dư sau khi giao dịch hoàn thành. Đồng thời viết JUnit Test kiểm tra trường hợp chuyển tiền thất bại do tài khoản gửi không đủ số dư.
+
+3. Mã nguồn Java sau khi tối ưu
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class AccountService {
+
+    private final AccountRepository accountRepository;
+
+    @Transactional
+    public TransactionResult transfer(Long fromId, Long toId, double amount) {
+
+        if (amount <= 0) {
+            throw new InvalidAmountException("Amount must be greater than 0");
+        }
+
+        Account from = accountRepository.findById(fromId)
+                .orElseThrow(() -> new AccountNotFoundException("Sender not found"));
+
+        Account to = accountRepository.findById(toId)
+                .orElseThrow(() -> new AccountNotFoundException("Receiver not found"));
+
+        if (from.getBalance() < amount) {
+            throw new InsufficientBalanceException("Insufficient balance");
+        }
+
+        log.info("Transfer {} from {} to {}", amount, fromId, toId);
+
+        from.setBalance(from.getBalance() - amount);
+        to.setBalance(to.getBalance() + amount);
+
+        accountRepository.save(from);
+        accountRepository.save(to);
+
+        log.info("Transfer completed successfully");
+
+        return new TransactionResult(
+                true,
+                "Transfer successful",
+                from.getBalance(),
+                to.getBalance()
+        );
+    }
+}
+TransactionResult
+public class TransactionResult {
+
+    private boolean success;
+    private String message;
+    private double fromBalance;
+    private double toBalance;
+
+    public TransactionResult(boolean success, String message,
+                             double fromBalance, double toBalance) {
+        this.success = success;
+        this.message = message;
+        this.fromBalance = fromBalance;
+        this.toBalance = toBalance;
+    }
+
+    // Getter và Setter
+}
+JUnit Test
+@ExtendWith(MockitoExtension.class)
+class AccountServiceTest {
+
+    @Mock
+    private AccountRepository accountRepository;
+
+    @InjectMocks
+    private AccountService accountService;
+
+    @Test
+    void transfer_shouldThrowException_whenBalanceNotEnough() {
+
+        Account from = new Account();
+        from.setBalance(500);
+
+        Account to = new Account();
+        to.setBalance(1000);
+
+        when(accountRepository.findById(1L))
+                .thenReturn(Optional.of(from));
+
+        when(accountRepository.findById(2L))
+                .thenReturn(Optional.of(to));
+
+        assertThrows(
+                InsufficientBalanceException.class,
+                () -> accountService.transfer(1L, 2L, 1000)
+        );
+    }
+}
